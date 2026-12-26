@@ -33,11 +33,14 @@ function UnfoldPart() {
 		[actions],
 	);
 
+	// Listen on this composer in the capture phase, before the built-in editor sees the press.
 	// A press on a paste chip unfolds it, and the editor must not also select the chip for removal.
 	// Touch presses are intercepted before the click, because the editor selects a chip on pointerdown.
 	// Mouse and pen presses pass through so chips can still be dragged.
 	// The editor also blocks the browser's own touch selection while the field has focus, so do the same here.
 	useEffect(() => {
+		const composer = root.current?.closest<HTMLElement>("[data-composer]") ?? null;
+		if (composer === null) return;
 		const onClick = (event: MouseEvent) => {
 			const host = pasteHost(root.current, event.target);
 			if (host === null) return;
@@ -50,11 +53,11 @@ function UnfoldPart() {
 			const field = root.current?.closest("[data-composer]")?.querySelector("[data-message]") ?? null;
 			if (field !== null && field === document.activeElement) event.preventDefault();
 		};
-		document.addEventListener("click", onClick, true);
-		document.addEventListener("pointerdown", onPointerDown, true);
+		composer.addEventListener("click", onClick, true);
+		composer.addEventListener("pointerdown", onPointerDown, true);
 		return () => {
-			document.removeEventListener("click", onClick, true);
-			document.removeEventListener("pointerdown", onPointerDown, true);
+			composer.removeEventListener("click", onClick, true);
+			composer.removeEventListener("pointerdown", onPointerDown, true);
 		};
 	}, [unfold]);
 
