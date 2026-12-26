@@ -1,0 +1,13 @@
+node_modules/
+
+# Local working records kept out of the repository: an independent Pi Roam instance used for verification
+# (its data, sockets, owner sign-in state and key), its startup and install logs, raw evidence and the
+# decision log of the work on this plugin.
+/instance/
+/.instance.secrets-key-*
+/tools/state.json
+/instance-start.log
+/npm-install.log
+/evidence/
+/NOTES.md
+/decisions.tsv
