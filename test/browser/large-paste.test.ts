@@ -1,13 +1,13 @@
-// A large pasted block, 4,000 lines: it unfolds, takes a keystroke, and one undo takes each back. The timings are
-// evidence (each from its step to what the step changed); the ceiling is far above them and catches a step that grows
-// with the square of the text, not a slow machine.
+// Tests a large 4,000-line pasted block. It unfolds, takes a keystroke, and undo reverts both steps.
+// The case records how long each step takes. The limit is far above the measured times and only catches
+// steps whose cost grows with the square of the text length.
 import assert from "node:assert/strict";
 import { chipAt, journey, lines, type Segment, shape } from "./harness.ts";
 
 const LONG = "2026-12-25T00:00:00Z INFO request handled path=/api/v1/sessions/items/0001 status=200 duration=12ms";
 const CEILING_MS = 5_000;
 
-/** Whether the draft holds `count` segments of words and no chip. */
+/** Checks that the draft has `count` word segments and no chip. */
 const words = (count: number) => (draft: readonly Segment[]) =>
 	draft.length === count && draft.every((each) => typeof each === "string");
 

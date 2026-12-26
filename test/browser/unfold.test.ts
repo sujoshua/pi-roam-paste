@@ -1,10 +1,10 @@
-// Unfolding a pasted block in the real page, with a real paste and a real press: the chip's text becomes the field's
-// own words, where the chip stood, and stays so. Every case runs in both looks and ends with the page's and the
-// server's errors empty.
+// Tests unfolding a pasted block in the real page with a real paste and press.
+// The chip's text becomes ordinary words where it stood and stays that way.
+// Cases run in both looks and expect no page or server errors.
 import assert from "node:assert/strict";
 import { chipAt, journey, lines, type Segment, shape } from "./harness.ts";
 
-/** The draft once it holds words only: `count` segments, none a chip. */
+/** Checks that the draft has `count` word segments and no chip. */
 const words = (count: number) => (draft: readonly Segment[]) =>
 	draft.length === count && draft.every((each) => typeof each === "string");
 
@@ -27,7 +27,7 @@ journey("unfold-press", async (s) => {
 		focused: await s.focused(),
 		armed: await s.armed(),
 		caret: await s.caret(),
-		// The field says a chip left it a moment after it goes (the composer's own words, 200 ms later).
+		// The field announces that a chip left about 200 ms after it goes, using the composer's own words.
 		announced: await s.waitFor(
 			"the field to announce the chip's removal",
 			() => s.announcements(),

@@ -1,6 +1,7 @@
-// Unfolding a pasted block on the real transcript composer, on page stand-ins: a press on the chip puts its text into
-// the field as words, where it is edited and sent as typed. Every test asserts what a person can observe (the parts
-// sent, the stored draft, the DOM state) and ends with the page's errors empty. Run with `npm run test:page`.
+// Page tests for unfolding a pasted block on the real transcript composer.
+// Pressing a chip turns its text into ordinary words in the field, which can then be edited and sent.
+// Each test checks the sent parts, the stored draft and the DOM state.
+// Run with `npm run test:page`.
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { insertText } from "@earendil-works/pi-roam/v1/testing/page";
@@ -30,7 +31,7 @@ async function send(current: Opened): Promise<void> {
 	await current.page.user.click(document.querySelector("[data-composer-send]")!);
 }
 
-/** A stored paste chip, as the draft holds one. */
+/** Builds a stored paste chip for the draft. */
 const chip = (id: string | null, text: string, label = "12 lines") => ({ kind: "paste", id, label, text });
 
 it("unfolds a pasted block in place when its chip is pressed, and sends the text as typed", async () => {

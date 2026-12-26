@@ -1,9 +1,8 @@
-// What becomes of the unfolded words: the draft a reload restores, and the message a send commits, shown in the
-// conversation and held in the session's store.
+// Checks what happens to unfolded words after a reload and after sending, in the conversation and in the session's store.
 import assert from "node:assert/strict";
 import { journey, lines, type Segment, shape } from "./harness.ts";
 
-/** Whether the draft holds `count` segments of words and no chip. */
+/** Checks that the draft has `count` word segments and no chip. */
 const words = (count: number) => (draft: readonly Segment[]) =>
 	draft.length === count && draft.every((each) => typeof each === "string");
 

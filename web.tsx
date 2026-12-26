@@ -1,6 +1,6 @@
-// The page facet: unfolding a pasted block in the composer's own field. A press on a paste chip replaces the chip
-// with its text as the field's own words. The block is then edited in place, with the composer's own undo. The
-// plugin keeps no state and draws nothing: an unfold is one edit of the composer's value, and nothing folds back.
+// Unfolds a pasted block in the composer's own field.
+// Pressing a paste chip replaces it with its text in place, as one undoable edit.
+// The text stays ordinary words, and the plugin keeps no state and draws nothing.
 
 import { Composer } from "@earendil-works/elanor-react";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
@@ -9,19 +9,19 @@ import { useCallback, useEffect, useRef } from "react";
 import { type Chip, pastesOf } from "./paste.ts";
 import { pasteEditorPlugin } from "./plugin.ts";
 
-/** The part's name in the composer's parts. */
+/** The name of this composer part. */
 const PART = pasteEditorPlugin.id("unfold");
 
 export default defineFacet((_host, self) => {
 	composerPart(self, { slot: "controls", part: PART, component: UnfoldPart });
 });
 
-/** The composer part: it draws nothing; a press on one of its composer's paste chips unfolds the block. */
+/** The composer part. It draws nothing and unfolds one of its composer's paste chips when pressed. */
 function UnfoldPart() {
 	const actions = Composer.useActions<Chip>();
 	const root = useRef<HTMLSpanElement>(null);
 
-	/** Replaces the chip `id` with its text, in place (one undo step), and leaves the caret after it. */
+	/** Replaces the chip `id` with its text in place as one undo step, then leaves the caret after the text. */
 	const unfold = useCallback(
 		(id: string) => {
 			const entry = pastesOf(actions.getValue()).find((entry) => entry.chip.id === id);
@@ -33,11 +33,10 @@ function UnfoldPart() {
 		[actions],
 	);
 
-	// A press on a paste chip unfolds it. The press is kept from the editor, which would select the chip for removal
-	// and say so. A finger's press is kept from it too, as it selects the chip before the click; a mouse or a pen
-	// keeps its press, so a chip can still be dragged. The editor would also keep a finger's press from the browser
-	// while the field has the focus, so the browser does not start its own selection of the chip; since the plugin
-	// takes the press first, it keeps it from the browser itself in that case.
+	// A press on a paste chip unfolds it, and the editor must not also select the chip for removal.
+	// Touch presses are intercepted before the click, because the editor selects a chip on pointerdown.
+	// Mouse and pen presses pass through so chips can still be dragged.
+	// The editor also blocks the browser's own touch selection while the field has focus, so do the same here.
 	useEffect(() => {
 		const onClick = (event: MouseEvent) => {
 			const host = pasteHost(root.current, event.target);
@@ -59,11 +58,11 @@ function UnfoldPart() {
 		};
 	}, [unfold]);
 
-	// Where the part is, to tell its own composer's chips from another composer's. It shows nothing.
+	// This hidden span anchors the part inside its composer, so chips in another composer are ignored.
 	return <span data-paste-unfold="" ref={root} hidden />;
 }
 
-/** The host of the paste chip under `target` in the composer around `root`, or `null`. */
+/** Returns the paste chip element under `target` in the composer around `root`, or `null`. */
 function pasteHost(root: HTMLElement | null, target: EventTarget | null): HTMLElement | null {
 	const host = (target instanceof Element ? target.closest<HTMLElement>("[data-chip-id]") : null) ?? null;
 	if (host === null || host.querySelector('[data-chip-kind="paste"]') === null) return null;

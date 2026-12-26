@@ -1,7 +1,7 @@
-// The composer around a paste, without the plugin and with it: every built-in behaviour a person meets there shows the
-// same in both runs, so the plugin's one change stays the press on a pasted block. Each case runs the same steps twice
-// and compares what the page showed, without the ids a second run makes different. Every case runs in both looks,
-// except the mouse drag, which a finger does not do.
+// Compares the composer with and without the plugin. Built-in behavior must match in both runs,
+// so pressing a pasted block remains the plugin's only change. Each case runs the same steps twice
+// and compares what the page showed, ignoring ids that differ between runs. Cases run in both looks,
+// except mouse drag, which a finger cannot do.
 import assert from "node:assert/strict";
 import { chipAt, comparison, lines, type Segment, shape } from "./harness.ts";
 
@@ -9,7 +9,7 @@ const BOTH = ["desktop", "phone"] as const;
 const PHONE = ["phone"] as const;
 const DESKTOP = ["desktop"] as const;
 
-/** Whether the draft holds `count` segments of words and no chip. */
+/** Checks that the draft has `count` word segments and no chip. */
 const words = (count: number) => (draft: readonly Segment[]) =>
 	draft.length === count && draft.every((each) => typeof each === "string");
 
@@ -23,7 +23,7 @@ comparison("unchanged-paste", async (s) => {
 		draft: shape(await s.draft()),
 	};
 
-	// Backspace after the chip selects it first; the second removes it.
+	// The first Backspace selects the chip, and the second removes it.
 	await s.caretToEnd();
 	await s.backspace();
 	const announced = await s.waitFor(
@@ -54,7 +54,7 @@ comparison("unchanged-paste", async (s) => {
 	seen.twoBackspaces = twoBackspaces;
 	await s.note("two Backspaces", twoBackspaces);
 
-	// Undo right after a paste gives the text back as words.
+	// One undo right after a paste turns the chip back into words.
 	assert.ok((await s.paste(original)) !== null, "the second paste became a chip");
 	await s.undo();
 	const undone = await s.waitFor("undo to take the paste back", () => s.draft(), words(1));
@@ -84,7 +84,7 @@ comparison("unchanged-send", async (s) => {
 comparison(
 	"unchanged-quote",
 	async (s) => {
-		// A phone's field takes no focus by itself: it is focused first, as a tap on it does.
+		// A phone's field does not focus by itself, so focus it first as a tap would.
 		await s.caretToEnd();
 		await s.type("hello");
 		await s.send();
@@ -119,7 +119,7 @@ comparison("unchanged-mention", async (s) => {
 	const [chip] = await s.chips();
 	await s.note("mentioned", { chip }, "mention");
 	assert.equal(chip?.kind, "mention", "the picker's choice became a mention chip");
-	// The picker puts a space after the chip: the first Backspace takes the space, the second turns the chip back.
+	// The picker adds a space after the chip. The first Backspace removes the space, and the second turns the chip back into text.
 	await s.backspace();
 	const spaced = await s.waitFor(
 		"the first Backspace to take the space after the chip",
@@ -182,8 +182,8 @@ comparison("unchanged-upload", async (s) => {
 	};
 });
 
-// A finger's press on a chip in the focused field: the browser starts no selection of its own, as without the plugin.
-// Without the plugin the press selects the chip; with it the chip unfolds.
+// A finger's press on a chip in the focused field must not start a browser selection, as without the plugin.
+// Without the plugin the press selects the chip; with the plugin the chip unfolds.
 comparison(
 	"unchanged-touch",
 	async (s) => {

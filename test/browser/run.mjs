@@ -1,19 +1,19 @@
 #!/usr/bin/env node
-// The browser tier's runner: `npm run test:browser -- [--doctor | --clean | --list] [--case <id>]... [--look <look>]
-// [--file <name>]... [--run <id>] [--all]`.
+// Runs the browser tests. Usage:
+//   npm run test:browser -- [--doctor | --clean | --list] [--case <id>]... [--look <look>] [--file <name>]...
+//                            [--run <id>] [--all]
 //
-// Every case starts Pi Roam's real server and a headless Chromium of its own (`test/browser/*.test.ts`, through
-// `node:test`). This runner gives each run a directory of its own for its evidence and its temporary files, and sees
-// that nothing the run started outlives it.
+// Each case starts its own Pi Roam server and headless Chromium through `node:test` (`test/browser/*.test.ts`).
+// The runner gives every run its own directory for evidence and temporary files, and cleans up everything it starts.
 //
-//   (default)   runs the cases, all or the selected ones, and writes the evidence under
-//               <tmpdir>/pi-roam-paste-evidence/verify/<run>/, outside the repository
-//   --doctor    says whether this machine can run the tier, and names interrupted runs (reads only)
-//   --list      prints the case ids the test files declare (reads only)
-//   --clean     ends what an interrupted run left: its processes and its temporary files. Its evidence stays.
+//   (default)   runs the selected cases and writes evidence under
+//               <tmpdir>/pi-roam-paste-evidence/verify/<run>/
+//   --doctor    checks whether this machine can run the tier and lists interrupted runs (read-only)
+//   --list      prints the case ids declared in the test files (read-only)
+//   --clean     stops leftover processes and removes temporary files from an interrupted run, keeping its evidence
 //
-// `--case <id>` selects the cases whose id starts with it (repeatable), `--look desktop|phone` the look, `--file
-// <name>` one test file (`unfold`); `--run <id>` and `--all` say which runs `--clean` takes (the latest by default).
+// `--case <id>` selects cases whose id starts with the given prefix (repeatable). `--look desktop|phone` selects
+// one look, `--file <name>` selects one test file, and `--run <id>` or `--all` choose which runs `--clean` targets.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -32,19 +32,19 @@ import { run } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-/** Where runs keep their evidence: outside the repository, since a Pi watching the plugin's folder marks it changed on any write. */
+/** Where runs keep their evidence, outside the repository because a Pi watching the plugin folder marks it changed on any write. */
 const VERIFY = join(tmpdir(), "pi-roam-paste-evidence", "verify");
 const TEST_DIR = join(ROOT, "test", "browser");
 const CASE_TIMEOUT_MS = 120_000;
-/** The heap each test process gets: a runaway case must not take the machine down. */
+/** Heap limit for each test process, so a runaway case cannot take down the machine. */
 const HEAP_MB = 4096;
 const MIN_NODE = [26, 15, 1];
 const MIN_MEMORY_MB = 2048;
-/** The run's temporary directory: `<tmpdir>/pi-verify-XXXXXX`, short enough for Chromium's socket path (see `check`). */
+/** The run's temporary directory, `<tmpdir>/pi-verify-XXXXXX`, kept short for Chromium's socket path (see `check`). */
 const TMP_PREFIX = "pi-verify-";
-/** Chromium's process singleton socket, `<tmp>/org.chromium.Chromium.XXXXXX/SingletonSocket`, must fit a 108-character path. */
+/** Chromium's singleton socket `<tmp>/org.chromium.Chromium.XXXXXX/SingletonSocket` must fit in a 108-character path. */
 const TMP_ROOM = 107 - "pi-verify-XXXXXX/org.chromium.Chromium.XXXXXX/SingletonSocket".length;
-/** What every process of a run carries in its environment, so the run's own leftovers can be found again. */
+/** Environment variable carried by every process of a run, so leftover processes can be found again. */
 const MARK = "PI_ROAM_VERIFY_RUN";
 const CHROMIUM_PATHS = [
 	"/usr/bin/chromium",
@@ -68,14 +68,14 @@ process.exit(await verify());
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** Runs the selected cases and answers the exit code. */
+/** Runs the selected cases and returns the exit code. */
 async function verify() {
 	const problems = check();
 	if (problems.length > 0) return refuse(problems);
 
 	const runId = `${new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "")}-${process.pid}`;
 	const runDir = join(VERIFY, runId);
-	// The run's own temporary directory, short: Chromium's socket path under it must stay under 108 characters.
+	// Keep this temporary directory short so Chromium's socket path stays under 108 characters.
 	const tmp = mkdtempSync(join(tmpdir(), TMP_PREFIX));
 	mkdirSync(join(runDir, "cases"), { recursive: true });
 	mkdirSync(join(runDir, "failures"), { recursive: true });
@@ -100,7 +100,7 @@ async function verify() {
 	say(`browser tier: run ${runId}\n  node ${record.node}, pi-roam ${record.piRoam}, ${record.chromium}\n`);
 	say(`  evidence: ${runDir}\n\n`);
 
-	// A signal stops the cases, and the end of the run (however it ended) takes away what the run started.
+	// Signals stop the cases. The end of the run cleans up everything it started, however it ended.
 	const stopped = new AbortController();
 	const onSignal = (signal) => () => stopped.abort(new Error(`the run was stopped by ${signal}`));
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, onSignal(signal));
@@ -148,9 +148,9 @@ async function verify() {
 	return failed.length === 0 ? 0 : 1;
 }
 
-/** The test events as the lines of a run's log: a line a case, its failure in full, and what the cases wrote. */
+/** Turns test events into log lines for each case, including full failures and test output. */
 async function* report(source, cases) {
-	// The stream yields each event as `{ type, data }`.
+	// Each event from the stream has the shape `{ type, data }`.
 	for await (const { type, data } of source) {
 		const details = data.details ?? {};
 		const ms = seconds(details.duration_ms);
@@ -161,7 +161,7 @@ async function* report(source, cases) {
 			cases.push({ case: data.name, ok: false, ms: Math.round(details.duration_ms) });
 			yield `✖ ${data.name} (${ms})\n${indent(failure(details.error))}\n`;
 		} else if (type === "test:fail") {
-			// A test file that did not run: its cases never started.
+			// The test file did not run, so none of its cases started.
 			cases.push({ case: `${data.name} (the file)`, ok: false, ms: Math.round(details.duration_ms) });
 			yield `✖ ${data.name}: the file did not run (${ms})\n${indent(failure(details.error))}\n`;
 		} else if (type === "test:stderr" || type === "test:stdout") {
@@ -173,12 +173,12 @@ async function* report(source, cases) {
 	}
 }
 
-/** A case's name as `journey` and `comparison` make it: `<id> [<look>]`. */
+/** A case name in the form `<id> [<look>]`, as `journey` and `comparison` create it. */
 function isCase(name) {
 	return typeof name === "string" && /^[a-z0-9-]+ \[(desktop|phone)\]$/.test(name);
 }
 
-/** What a failed test's error says, as lines. */
+/** Formats a failed test's error as lines of text. */
 function failure(error) {
 	if (error === undefined || error === null) return "failed";
 	const lines = [error.stack ?? error.message ?? error.cause ?? "failed"];
@@ -192,7 +192,7 @@ function base(path) {
 	return String(path).split("/").pop();
 }
 
-/** Ends what `runId` started and removes its temporary files: its processes, then its `tmp`. Answers the ended pids. */
+/** Stops processes started by `runId`, removes its temporary directory, and returns the stopped pids. */
 async function endRun(runId, tmp) {
 	const left = leftOf(runId, tmp);
 	if (left.length > 0) {
@@ -207,15 +207,15 @@ async function endRun(runId, tmp) {
 }
 
 /**
- * The pids of the processes `runId` started, this process aside: those that carry its mark in their environment (the
- * test processes and the workers they fork), and the Chromium processes on the run's own profile directory. Chromium
- * starts with an empty environment, so the mark finds no Chromium: its profile under the run's `tmp` does.
+ * Returns pids of processes started by `runId`, excluding this process. It finds test processes and their forked
+ * workers by the environment mark, and Chromium processes by the run's profile directory, since Chromium starts
+ * with an empty environment.
  */
 function leftOf(runId, tmp) {
 	return [...new Set([...marked(runId), ...onProfile(tmp)])];
 }
 
-/** The pids of the processes that carry `PI_ROAM_VERIFY_RUN=<runId>` in their environment. */
+/** Returns pids of processes carrying `PI_ROAM_VERIFY_RUN=<runId>` in their environment. */
 function marked(runId) {
 	if (!existsSync("/proc")) return [];
 	const found = [];
@@ -225,7 +225,7 @@ function marked(runId) {
 			if (readFileSync(`/proc/${entry}/environ`, "utf8").split("\0").includes(`${MARK}=${runId}`))
 				found.push(Number(entry));
 		} catch {
-			// Not readable (another user's, or gone): not ours to end.
+			// Not readable, perhaps another user's process or already gone, so leave it alone.
 		}
 	}
 	return found;
@@ -235,11 +235,11 @@ function kill(pid, signal) {
 	try {
 		process.kill(pid, signal);
 	} catch {
-		// Already gone.
+		// The process is already gone.
 	}
 }
 
-/** The pids of the processes that run on a profile under `tmp` (the browser and its helpers name it on their command line). */
+/** Returns pids of processes using a profile under `tmp`, found by their command line. */
 function onProfile(tmp) {
 	if (!existsSync("/proc")) return [];
 	const needle = `--user-data-dir=${tmp}/`;
@@ -249,15 +249,15 @@ function onProfile(tmp) {
 		try {
 			if (readFileSync(`/proc/${entry}/cmdline`, "utf8").includes(needle)) found.push(Number(entry));
 		} catch {
-			// Not readable (another user's, or gone): not ours to end.
+			// Not readable, perhaps another user's process or already gone, so leave it alone.
 		}
 	}
 	return found;
 }
 
-/** The name pattern for the selected cases: the ids `--case` starts with (each an id in full) and the look. */
+/** Builds the test name pattern for the selected cases from `--case` prefixes and the look. */
 function pattern() {
-	// No literal space in the pattern: one in it selected no case in the child (Node 26.15.1, seen 2026-12-25).
+	// Avoid a literal space in the pattern. A literal space matched no case in the child process on Node 26.15.1.
 	const look = options.looks.length === 1 ? `\\s\\[${options.looks[0]}\\]$` : "";
 	const ids = options.cases.flatMap((prefix) => declaredCases().filter((id) => id.startsWith(prefix)));
 	const whole = [...new Set(ids)].map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -265,7 +265,7 @@ function pattern() {
 	return new RegExp(`^(?:${whole.join("|")})${look === "" ? "(?:\\s|$)" : look}`);
 }
 
-/** Cleans what an interrupted run left: its processes and its temporary files, never its evidence. */
+/** Cleans up processes and temporary files left by interrupted runs. Evidence is kept. */
 async function clean() {
 	const stale = staleRuns();
 	const chosen = options.all
@@ -286,7 +286,7 @@ async function clean() {
 	}
 }
 
-/** The runs that were interrupted: their runner is gone, and their temporary files or processes are still there. */
+/** Finds interrupted runs whose runner is gone but whose temporary files or processes remain. */
 function staleRuns() {
 	if (!existsSync(VERIFY)) return [];
 	const stale = [];
@@ -310,7 +310,7 @@ function alive(pid) {
 	}
 }
 
-/** What this machine needs for the tier, as problems (none: it can run). Reads only. */
+/** Checks this machine's requirements for the tier and returns a list of problems. Read-only. */
 function check() {
 	const problems = [];
 	const node = process.versions.node.split(".").map(Number);
@@ -336,7 +336,7 @@ function check() {
 	return problems;
 }
 
-/** Prints the checks, and answers the exit code: 0 when the tier can run. */
+/** Prints the check results and returns exit code 0 when the tier can run. */
 function doctor() {
 	const problems = check();
 	const piRoam = piRoamVersion();
@@ -363,21 +363,21 @@ function refuse(problems) {
 	return 1;
 }
 
-/** Prints the case ids the test files declare. */
+/** Prints the case ids declared in the test files. */
 function list() {
 	const ids = declaredCases();
 	if (ids.length === 0) console.log("no case is declared");
 	for (const id of ids) console.log(id);
 }
 
-/** The test files of the tier, by name. */
+/** Returns the test files of the tier, sorted by name. */
 function testFiles() {
 	return readdirSync(TEST_DIR)
 		.filter((name) => name.endsWith(".test.ts"))
 		.sort();
 }
 
-/** The test files to run: those `--file` names, or all. */
+/** Returns the test files selected by `--file`, or all of them. */
 function selectedFiles() {
 	const all = testFiles();
 	const chosen = options.files.length === 0 ? all : options.files.map((name) => `${name}.test.ts`);
@@ -387,7 +387,7 @@ function selectedFiles() {
 	return chosen.map((name) => join("test", "browser", name));
 }
 
-/** The ids `journey` and `comparison` are called with in the test files, in file order. */
+/** Collects case ids passed to `journey` and `comparison` in the test files, in file order. */
 function declaredCases() {
 	const ids = [];
 	for (const name of testFiles()) {
@@ -403,7 +403,7 @@ function piRoamVersion() {
 	return readJson(join(ROOT, "node_modules", "@earendil-works", "pi-roam", "package.json"))?.version;
 }
 
-/** The Chromium to drive: `CHROMIUM_BIN`, else the first of the usual places. */
+/** Returns the Chromium binary from `CHROMIUM_BIN` or the first usual location that exists. */
 function chromium() {
 	for (const path of [process.env.CHROMIUM_BIN, ...CHROMIUM_PATHS]) {
 		if (path === undefined || path === "" || !existsSync(path)) continue;

@@ -1,7 +1,6 @@
-// The maker of the plugin's names: each is `<name>.<short>` (writing-plugins.md, step 1). A module of its own that
-// imports nothing of the plugin's, so every file declaring a name imports it without a cycle.
+// The maker of the plugin's names. Every name it declares starts with `joshua.paste-editor` (`<name>.<short>`).
+// This module imports nothing else from the plugin, so other files can import it without cycles.
 
 import { plugin } from "@earendil-works/pi-roam/v1";
 
-// The maker of the plugin's names.
 export const pasteEditorPlugin = plugin("joshua.paste-editor");

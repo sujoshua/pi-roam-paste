@@ -1,4 +1,4 @@
-// The domain of a pasted block in a composer's value: which of its chips are pastes, and where each chip sits.
+// Tests for finding paste chips in a composer value and their offsets.
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { type Chip, isPaste, pastesOf, type Value } from "../paste.ts";

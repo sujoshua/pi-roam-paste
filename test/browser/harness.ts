@@ -1,14 +1,13 @@
-// The browser tier's harness (`npm run test:browser`): Pi Roam's real server with this plugin staged in, a session page
-// signed in as its owner, and the composer's steps as a person makes them — a clipboard paste, a mouse click or a
-// finger's press, keys. Every observation is a plain value read from the page or the server, never an element. No step
-// waits by the clock: each waits for what it did, and the case's timeout is the only deadline. Two gestures are paced
-// as a hand paces them: a finger rests on a chip (`FINGER_MS`), and a mouse drag moves in steps.
+// Browser test harness for `npm run test:browser`. It starts Pi Roam's real server with this plugin staged in,
+// opens a session page signed in as the owner, and performs composer actions as a person would, including
+// clipboard paste, mouse clicks or finger presses, and key presses. Every observation is a plain value from the
+// page or the server, never a DOM element. Steps wait for their result instead of sleeping, with the case timeout
+// as the only deadline. Finger presses rest on a chip for `FINGER_MS`, and mouse drags move in steps.
 //
-// The repository root cannot be the server's tested root: it holds `node_modules/@earendil-works/pi-roam/plugins`, the
-// built-ins the server itself runs, and a plugin never lies inside another. The harness copies the plugin's sources
-// into the server's user root instead and applies them there, as a Pi loads a plugin of its own. The run's evidence
-// goes under the machine's temporary directory, not into the repository: a Pi that has the folder installed watches
-// every file in it.
+// The repository cannot be the server's tested root because it contains
+// `node_modules/@earendil-works/pi-roam/plugins`, which runs built-in plugins, and plugins cannot nest.
+// The harness copies the plugin's sources into the server's user root and applies them there instead.
+// Evidence goes under the system temporary directory because a Pi watching the plugin folder marks it changed on writes.
 
 import assert from "node:assert/strict";
 import { cp, mkdir, writeFile } from "node:fs/promises";
@@ -44,45 +43,45 @@ import {
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
 
-/** The two looks a journey runs in: a desktop with a mouse, a phone with a finger. */
+/** The two looks a journey runs in, desktop with a mouse and phone with a finger. */
 export type Look = "desktop" | "phone";
 
 /** A chip in the field, as the page shows it. */
 export type Chip = { readonly id: string; readonly kind: string; readonly label: string };
 
-/** A segment of the stored draft: words, or a chip as the draft stores it. */
+/** One segment of the stored draft, either words or a chip. */
 export type Segment =
 	| string
 	| { readonly kind: string; readonly id?: string; readonly label?: string; readonly text?: string };
 
-/** Where the caret is in the field: whether it is a caret and not a range, and how many characters follow it. */
+/** The caret in the field. `collapsed` means it is a caret rather than a range, and `after` counts characters after it. */
 export type Caret = { readonly collapsed: boolean; readonly inField: boolean; readonly after: number };
 
-/** The composer's controls row as it lies on the page: each button's box (left, top, width, height) and the labels. */
+/** The composer's controls row. Each button's box is [left, top, width, height], and `buttons` holds the labels. */
 export type Layout = {
 	readonly attach: readonly number[] | null;
 	readonly send: readonly number[] | null;
 	readonly buttons: readonly (string | null)[];
 };
 
-/** What a journey's step recorded. */
+/** One recorded step of a journey. */
 type Step = { readonly step: string; readonly observed?: Record<string, unknown>; readonly shot?: string };
 
-/** How a journey is run: its id (the name its case carries), the looks it runs in, and what it starts with. */
+/** Options for a journey, including its id, look, plugin setting and agent answers. */
 export type JourneyOptions = {
 	readonly id: string;
 	readonly look: Look;
-	/** Whether the plugin is staged in (on by default); a journey that compares with the built-in turns it off. */
+	/** Whether the plugin is staged in. Defaults to true; comparison cases turn it off. */
 	readonly plugin?: boolean;
-	/** The agent's answers, in turn (the last repeats): one short sentence by default. */
+	/** The agent's answers in turn. The last answer repeats, and the default is one short sentence. */
 	readonly answers?: readonly string[];
 };
 
 const PLUGIN_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const PLUGIN_NAME = "joshua.paste-editor";
-/** The plugin's own top folders that are none of it: dependencies and tests. */
+/** Top-level folders to skip when staging the plugin, namely dependencies and tests. */
 const NOT_SOURCES = new Set(["node_modules", "test"]);
-/** Where this run's evidence goes: the runner's directory, or one of this process's own. */
+/** Where this run's evidence goes, either the runner's directory or one this process creates. */
 const VERIFY_DIR =
 	process.env.PI_ROAM_VERIFY_DIR ??
 	join(
@@ -92,7 +91,7 @@ const VERIFY_DIR =
 		`${new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "")}-${process.pid}`,
 	);
 
-// The page's handles: the data attributes the built-in composer and transcript draw.
+// Selectors for the elements rendered by the built-in composer and transcript.
 const FIELD = "[data-message]";
 const SEND = "[data-composer-send]";
 const ATTACH = "[data-composer-attach]";
@@ -103,15 +102,15 @@ const ANSWER = '[data-transcript-answer="final"] [data-transcript-markdown]';
 const QUOTE = '[data-transcript-answer="final"] [data-transcript-quote]';
 const ANNOUNCER = '[data-elanor-announcer="polite"]';
 const PLUGIN_MARK = "[data-paste-unfold]";
-/** How long a finger rests on a chip: a slow tap, short of the system's long press. */
+/** How long a finger rests on a chip. This is a slow tap, shorter than the system's long press. */
 const FINGER_MS = 300;
 
-/** `count` lines of text, each `<prefix> <n>`. */
+/** Returns `count` lines of text, each `<prefix> <n>`. */
 export function lines(count: number, prefix = "line"): string {
 	return Array.from({ length: count }, (_, index) => `${prefix} ${index + 1}`).join("\n");
 }
 
-/** A draft's shape, without the ids and texts a second run makes different: what comparing two runs needs. */
+/** A draft's structure without ids and texts that differ between runs, used to compare two runs. */
 export function shape(draft: readonly Segment[]): readonly unknown[] {
 	return draft.map((segment) =>
 		typeof segment === "string"
@@ -120,12 +119,12 @@ export function shape(draft: readonly Segment[]): readonly unknown[] {
 	);
 }
 
-/** What a journey or a comparison starts with, beside its id and look. */
+/** Options a journey or comparison starts with, besides id and look. */
 export type Start = Omit<JourneyOptions, "id" | "look">;
 
 /**
- * Registers `run` as the case `<id> [<look>]` in each of `looks`: a server, a page and a session of its own per case.
- * The case fails when `run` throws, when the page or the server logged an error, or when it times out.
+ * Registers `run` as the test case `<id> [<look>]` for each look. Each case gets its own server, page and session.
+ * It fails when `run` throws, when the page or server logs an error, or when the case times out.
  */
 export function journey(
 	id: string,
@@ -147,9 +146,9 @@ export function journey(
 }
 
 /**
- * Registers `observe` as the case `<id> [<look>]` in each of `looks`, run twice: once without the plugin and once with
- * it. `observe` answers what it saw, as plain values without the ids a second run makes different; the case fails
- * unless both runs saw the same. Each run records its own evidence, so `observe` notes its steps on the session.
+ * Registers `observe` as the test case `<id> [<look>]` for each look and runs it twice, once without the plugin and
+ * once with it. `observe` returns plain values without ids that differ between runs, and the case fails unless both
+ * runs return the same. Each run records its own evidence, so `observe` notes its steps on the session.
  */
 export function comparison(
 	id: string,
@@ -174,21 +173,21 @@ export function comparison(
 	}
 }
 
-/** The chip the draft holds at `at`, failing when it holds words or nothing there. */
+/** Returns the chip at `at` in the draft, failing if there are words or nothing there. */
 export function chipAt(draft: readonly Segment[], at: number): Exclude<Segment, string> {
 	const segment = draft[at];
 	assert.ok(segment !== undefined && typeof segment !== "string", `the draft holds a chip at ${at}`);
 	return segment;
 }
 
-/** Registers one case: `body` gets the signal that ends with the case (a timeout's included), and whatever it throws. */
+/** Registers one test case. `body` receives the abort signal for the case and fails with whatever it throws. */
 function caseOf(name: string, body: (signal: AbortSignal) => Promise<void>): void {
 	it(name, async (t) => {
 		await body(t.signal);
 	});
 }
 
-/** A session page with its composer, and the steps a person takes there. */
+/** A session page with its composer, plus the steps a person takes there. */
 export class Session {
 	readonly id: string;
 	readonly look: Look;
@@ -216,8 +215,8 @@ export class Session {
 	}
 
 	/**
-	 * Opens a session page: Pi Roam's server on a data directory of its own, the plugin staged in and applied (unless
-	 * `plugin: false`), a session whose agent answers with `answers`, and a page signed in as the machine's owner.
+	 * Opens a session page with its own Pi Roam server and data directory. Unless `plugin` is false, the plugin is
+	 * staged and applied. The session's agent answers with `answers`, and the page is signed in as the machine's owner.
 	 */
 	static async open(options: JourneyOptions & { readonly signal?: AbortSignal }): Promise<Session> {
 		const { id, look, plugin = true, answers = ["ok"] } = options;
@@ -256,7 +255,7 @@ export class Session {
 					{ kind: "app", app: ids.view("pi.coding.app") },
 				),
 			);
-			// The field and its controls are all there: with the plugin in, the composer's parts arrive a render later.
+			// Wait until the field and its controls exist. With the plugin loaded, composer parts render one pass later.
 			await page.browser.wait(
 				`document.querySelector('${FIELD}[contenteditable="true"]') !== null && document.querySelector('${ATTACH}') !== null`,
 			);
@@ -277,8 +276,8 @@ export class Session {
 	// ---- Steps a person takes
 
 	/**
-	 * Puts `text` on the clipboard and pastes it at the end of the field with the keyboard's paste (Ctrl+V, a phone
-	 * with a keyboard). Answers the id of the chip it became, or `null` when it stayed words.
+	 * Writes `text` to the clipboard and pastes it at the end of the field using the keyboard paste (Ctrl+V, or a
+	 * phone with a keyboard). Returns the new chip's id, or `null` when the text stayed words.
 	 */
 	async paste(text: string): Promise<string | null> {
 		await this.browser.call("Browser.grantPermissions", {
@@ -303,8 +302,8 @@ export class Session {
 	}
 
 	/**
-	 * Presses the chip with `id`: a mouse click on a desktop, a finger's press on a phone. The finger rests for a
-	 * moment (`FINGER_MS`), long enough for the composer's own selection of a pressed chip to show and be announced.
+	 * Presses the chip with `id`, using a mouse click on desktop or a finger press on phone. The finger rests for
+	 * `FINGER_MS` so the composer's own selection of a pressed chip has time to show and be announced.
 	 */
 	async press(id: string): Promise<void> {
 		const selector = `[data-chip-id="${id}"] [data-chip-kind]`;
@@ -322,7 +321,7 @@ export class Session {
 		await this.browser.call("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 	}
 
-	/** Types `text` at the caret, one key press a character. */
+	/** Types `text` at the caret, one key press per character. */
 	async type(text: string): Promise<void> {
 		for (const character of text) {
 			if (character === "\n") {
@@ -335,23 +334,23 @@ export class Session {
 		}
 	}
 
-	/** The keyboard's undo (Ctrl+Z) in the field. */
+	/** Undoes the last edit with Ctrl+Z in the field. */
 	undo(): Promise<void> {
 		return this.#key("z", "KeyZ", 90, { ctrl: true });
 	}
 
-	/** Backspace in the field. */
+	/** Presses Backspace in the field. */
 	backspace(): Promise<void> {
 		return this.#key("Backspace", "Backspace", 8);
 	}
 
-	/** Puts the caret at the end of the field, as focusing it and pressing Ctrl+End does (never a press on a chip). */
+	/** Moves the caret to the end of the field, as Ctrl+End does, without pressing a chip. */
 	async caretToEnd(): Promise<void> {
 		await this.browser.evaluate(`document.querySelector('${FIELD}').focus()`);
 		await this.#key("End", "End", 35, { ctrl: true });
 	}
 
-	/** Clicks or taps the transcript above the conversation, so the field loses the focus. */
+	/** Clicks or taps the transcript above the conversation so the field loses focus. */
 	async blur(): Promise<void> {
 		const at = await this.browser.evaluate<{ x: number; y: number }>(
 			`(() => { const r = document.querySelector('${TRANSCRIPT}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 24 }; })()`,
@@ -377,7 +376,7 @@ export class Session {
 		);
 	}
 
-	/** Clicks Send and waits for the message to show in the conversation. */
+	/** Clicks Send and waits for the message to appear in the conversation. */
 	async send(): Promise<void> {
 		const before = await this.browser.evaluate<number>(`document.querySelectorAll('${USER_ROW}').length`);
 		await this.browser.click(SEND);
@@ -388,13 +387,13 @@ export class Session {
 		);
 	}
 
-	/** Waits for the agent's answer to the last message and answers its text. */
+	/** Waits for the agent's answer to the last message and returns its text. */
 	async answer(): Promise<string> {
 		await this.browser.wait(`document.querySelector('${ANSWER}') !== null`);
 		return await this.browser.text(ANSWER);
 	}
 
-	/** Clicks Quote under the agent's answer and waits for the quote to reach the field. */
+	/** Clicks Quote under the agent's answer and waits for the quote to appear in the field. */
 	async quoteAnswer(): Promise<void> {
 		const before = await this.draft();
 		await this.browser.click(QUOTE);
@@ -405,7 +404,7 @@ export class Session {
 		);
 	}
 
-	/** Reloads the page and waits for the composer again. */
+	/** Reloads the page and waits for the composer to render again. */
 	async reload(): Promise<void> {
 		await this.browser.reload();
 		await this.browser.wait(`document.querySelector('${FIELD}[contenteditable="true"]') !== null`);
@@ -413,7 +412,7 @@ export class Session {
 		await this.#watchSelectionStarts();
 	}
 
-	/** Types `@`, waits for the picker's first option and takes it with Enter. */
+	/** Types `@`, waits for the picker's first option, and selects it with Enter. */
 	async mention(): Promise<void> {
 		await this.caretToEnd();
 		await this.type("@");
@@ -426,7 +425,7 @@ export class Session {
 		);
 	}
 
-	/** Drags the chip with `id` with the mouse to just after the words `marker` in the field. */
+	/** Drags the chip with `id` to just after the text `marker` in the field using the mouse. */
 	async dragChipAfter(id: string, marker: string): Promise<void> {
 		const from = await this.browser.box(`[data-chip-id="${id}"] [data-chip-kind]`);
 		const to = await this.browser.evaluate<{ x: number; y: number }>(
@@ -435,7 +434,7 @@ export class Session {
 		const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
 		const mouse = (type: string, at: { x: number; y: number }) =>
 			this.browser.call("Input.dispatchMouseEvent", { type, ...at, button: "left", buttons: 1, clickCount: 1 });
-		// The editor marks a chip draggable once the pointer is over it: the pointer rests there first.
+		// The editor marks a chip draggable once the pointer is over it, so move the pointer there first.
 		await mouse("mouseMoved", start);
 		await mouse("mouseMoved", start);
 		await mouse("mousePressed", start);
@@ -449,7 +448,7 @@ export class Session {
 		await mouse("mouseReleased", to);
 	}
 
-	/** Attaches a file of `contents` through the composer's file input, as the file picker does. */
+	/** Attaches a file named `name` with `contents` through the composer's file input, as the file picker does. */
 	async attach(name: string, contents: string): Promise<void> {
 		const file = join(tmpdir(), `verify-${process.pid}-${name}`);
 		await writeFile(file, contents);
@@ -465,60 +464,60 @@ export class Session {
 
 	// ---- What the page and the server show
 
-	/** The chips in the field, in order. */
+	/** Returns the chips in the field in order. */
 	chips(): Promise<Chip[]> {
 		return this.browser.evaluate<Chip[]>(
 			`[...document.querySelectorAll('${HOSTS}')].map((host) => { const chip = host.querySelector('[data-chip-kind]'); return { id: host.getAttribute('data-chip-id') ?? "", kind: chip?.getAttribute("data-chip-kind") ?? "", label: (host.querySelector("[data-chip-content]") ?? chip)?.textContent?.replace(/\\s+/g, " ").trim() ?? "" }; })`,
 		);
 	}
 
-	/** The draft the page stored for this session: its segments, words and chips. */
+	/** Returns the draft stored for this session, as its words and chips. */
 	draft(): Promise<Segment[]> {
 		return this.browser.evaluate<Segment[]>(
 			`(() => { const key = Object.keys(localStorage).find((k) => k.includes(":pi.transcript.draft:") && k.includes(${JSON.stringify(this.session)})); return key === undefined ? [] : (JSON.parse(localStorage.getItem(key)).value ?? []); })()`,
 		);
 	}
 
-	/** The text the field shows. */
+	/** Returns the text shown in the field. */
 	fieldText(): Promise<string> {
 		return this.browser.evaluate<string>(`document.querySelector('${FIELD}').innerText`);
 	}
 
-	/** Whether a chip in the field is selected for removal (the field's `data-chip-armed`). */
+	/** Returns whether a chip in the field is selected for removal. */
 	armed(): Promise<boolean> {
 		return this.browser.evaluate<boolean>(`document.querySelector('${FIELD}').hasAttribute("data-chip-armed")`);
 	}
 
-	/** Whether the field has the keyboard focus. */
+	/** Returns whether the field has keyboard focus. */
 	focused(): Promise<boolean> {
 		return this.browser.evaluate<boolean>(`document.activeElement === document.querySelector('${FIELD}')`);
 	}
 
-	/** Where the caret is in the field. */
+	/** Returns where the caret is in the field. */
 	caret(): Promise<Caret> {
 		return this.browser.evaluate<Caret>(
 			`(() => { const field = document.querySelector('${FIELD}'); const selection = document.getSelection(); if (selection === null || selection.rangeCount === 0) return { collapsed: false, inField: false, after: -1 }; const range = selection.getRangeAt(0); const tail = document.createRange(); tail.selectNodeContents(field); tail.setStart(range.endContainer, range.endOffset); return { collapsed: selection.isCollapsed, inField: field.contains(range.commonAncestorContainer), after: tail.toString().length }; })()`,
 		);
 	}
 
-	/** Every text the page's live region has announced since it opened, in order (the hints a screen reader hears). */
+	/** Returns every text the live region has announced since the page opened, in order. */
 	announcements(): Promise<string[]> {
 		return this.browser.evaluate<string[]>(`window.__announcements ?? []`);
 	}
 
-	/** How many times the browser started a selection of its own since the page opened (a `selectstart`). */
+	/** Returns how many browser text selections have started since the page opened. */
 	selectionStarts(): Promise<number> {
 		return this.browser.evaluate<number>(`window.__selectionStarts ?? 0`);
 	}
 
-	/** The composer's controls row: where Attach and Send lie, and the labels of the row's buttons. */
+	/** Returns the composer's controls row, with the Attach and Send boxes and the button labels. */
 	layout(): Promise<Layout> {
 		return this.browser.evaluate<Layout>(
 			`(() => { const box = (selector) => { const r = document.querySelector(selector)?.getBoundingClientRect(); return r === undefined ? null : [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; }; return { attach: box('${ATTACH}'), send: box('${SEND}'), buttons: [...document.querySelectorAll('[data-composer-field] button')].map((button) => button.getAttribute("aria-label")) }; })()`,
 		);
 	}
 
-	/** The text of each of the reader's own messages as the conversation shows them. */
+	/** Returns the text of the reader's own messages as shown in the conversation. */
 	userMessages(): Promise<string[]> {
 		return this.browser.evaluate<string[]>(
 			`[...document.querySelectorAll('${USER_ROW}')].map((row) => [...row.querySelectorAll("p")].map((p) => p.textContent).join("\\n"))`,
@@ -526,8 +525,8 @@ export class Session {
 	}
 
 	/**
-	 * The text of each of the reader's own messages as the session's store holds them, read as the reader over a client
-	 * of their own (the server's own principal reads no conversation).
+	 * Returns the text of the reader's own messages as stored in the session. It reads as the reader over their own
+	 * client, because the server's own principal cannot read conversations.
 	 */
 	async storedMessages(): Promise<string[]> {
 		const client = await this.page.server.client(this.page.as, context);
@@ -555,14 +554,14 @@ export class Session {
 		}
 	}
 
-	/** Whether the plugin's part is in the page (the hidden span it mounts beside Send). */
+	/** Returns whether the plugin's hidden span is in the page. */
 	pluginInPage(): Promise<boolean> {
 		return this.browser.evaluate<boolean>(`document.querySelector('${PLUGIN_MARK}') !== null`);
 	}
 
 	// ---- Evidence
 
-	/** Records what a step observed, with a screenshot of the page when `shot` names one. */
+	/** Records what a step observed, taking a screenshot when `shot` names one. */
 	async note(step: string, observed?: Record<string, unknown>, shot?: string): Promise<void> {
 		const record: Step = {
 			step,
@@ -578,13 +577,13 @@ export class Session {
 		}
 	}
 
-	/** Fails unless the page and the server logged no error. */
+	/** Fails if the page or server logged any error. */
 	async expectClean(): Promise<void> {
 		const errors = [...this.browser.errors, ...this.page.server.errors.map(String), ...this.page.server.pageErrors];
 		assert.deepEqual(errors, [], "the page and the server logged no error");
 	}
 
-	/** Writes the journey's record, and closes the page and the server. */
+	/** Writes the journey's record and closes the page and server. */
 	async close(): Promise<void> {
 		await mkdir(join(VERIFY_DIR, "cases"), { recursive: true });
 		await writeFile(
@@ -604,16 +603,16 @@ export class Session {
 		await this.page.close(context);
 	}
 
-	/** The journey's name in the evidence: `<id>-<look>`, and `-off` for a run without the plugin. */
+	/** Returns the evidence file name, `<id>-<look>` with `-off` added when the plugin is off. */
 	get #file(): string {
 		return `${this.id}-${this.look}${this.plugin ? "" : "-off"}`;
 	}
 
-	/** Waits for `read` to answer what `done` accepts. No deadline: the case's timeout ends it, naming `what`. */
+	/** Waits until `read` returns a value accepted by `done`. The case timeout is the only deadline, and it reports `what` if reached. */
 	async waitFor<T>(what: string, read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
 		for (;;) {
 			if (this.#signal?.aborted === true) {
-				// The case timed out: the runner reports the timeout, and this names what it was waiting for.
+				// The case timed out. The runner reports the timeout, and this line names what was being waited for.
 				console.error(`${this.id} [${this.look}]: stopped waiting for ${what}`);
 				throw new Error(`stopped waiting for ${what}`);
 			}
@@ -624,8 +623,8 @@ export class Session {
 	}
 
 	/**
-	 * Records from now on every text the page's live region takes: a step that should announce nothing can then be
-	 * checked for that, without waiting for an announcement that must not come.
+	 * Starts recording every text the page's live region receives. A step that should announce nothing can then be
+	 * checked without waiting for an announcement that never comes.
 	 */
 	async #watchAnnouncements(): Promise<void> {
 		await this.browser.evaluate(
@@ -634,8 +633,8 @@ export class Session {
 	}
 
 	/**
-	 * Counts from now on every `selectstart` the browser fires. A finger's press that is left to the browser starts
-	 * its own selection of a chip. The composer prevents that, and so must a plugin that takes the press.
+	 * Starts counting `selectstart` events fired by the browser. A touch press left to the browser starts its own
+	 * selection of a chip, and the composer prevents that. A plugin that intercepts the press must prevent it too.
 	 */
 	async #watchSelectionStarts(): Promise<void> {
 		await this.browser.evaluate(
@@ -643,7 +642,7 @@ export class Session {
 		);
 	}
 
-	/** Presses and releases one key, as the keyboard does; `ctrl` holds Control and `commands` names the browser's own. */
+	/** Presses and releases one key. `ctrl` holds Control, and `commands` names browser commands to trigger. */
 	async #key(
 		key: string,
 		code: string,
@@ -663,7 +662,7 @@ export class Session {
 	}
 }
 
-/** The text of a stored input entry: what its sender said, without the sender block and the mentions' expansions. */
+/** Returns the text of a stored input entry without the sender block and mention expansions. */
 function saidOf(entry: EntryRecord): string {
 	const message = entry.model?.[0];
 	if (message === undefined || !("content" in message) || !Array.isArray(message.content)) return "";
@@ -672,8 +671,8 @@ function saidOf(entry: EntryRecord): string {
 }
 
 /**
- * Copies the plugin's sources into the server's user root and applies them. The copy leaves out `node_modules`: the
- * server resolves the plugin's imports of React, Elanor and Pi Roam's API from its own, as a Pi does for a plugin.
+ * Copies the plugin's sources into the server's user root and applies them. `node_modules` is skipped so the server
+ * resolves React, Elanor and Pi Roam's API from its own copy, as it does for an installed plugin.
  */
 async function stagePlugin(server: TestServer): Promise<void> {
 	const staged = join(server.userRoot, PLUGIN_NAME);
