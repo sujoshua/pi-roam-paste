@@ -1,12 +1,11 @@
 // Finds paste chips in a composer value and records where each one sits.
-// A string adds its length to the offset, and a chip adds one.
-// This module only works on plain data and uses no DOM or React.
+import type { ComposerChip, ComposerValue } from "@earendil-works/elanor-react";
 
-/** A chip inside a composer value. */
-export type Chip = { readonly id: string; readonly label: string; readonly kind: string };
+/** A composer chip with the kind the transcript layer adds. */
+export type Chip = ComposerChip & { readonly kind: string };
 
-/** A composer value, made of words and chips in order (Elanor's `ComposerValue`). */
-export type Value = readonly (string | Chip)[];
+/** A composer value, made of words and chips in order. */
+export type Value = ComposerValue<Chip>;
 
 /** A pasted text chip. Its text is sent as-is, and its label shows the line count. */
 export type PasteChip = Chip & { readonly kind: "paste"; readonly text: string };
@@ -26,6 +25,7 @@ export function pastesOf(value: Value): readonly PasteAt[] {
 			continue;
 		}
 		if (isPaste(segment)) pastes.push({ chip: segment, at });
+		// A chip counts as one offset, however long its text is.
 		at += 1;
 	}
 	return pastes;
