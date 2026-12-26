@@ -6,12 +6,14 @@ Four tiers, cheapest first. Run them from the repository root:
 
 | Tier | Command | What it proves | Time |
 | --- | --- | --- | --- |
-| static | `npm run check` | TypeScript, Biome, `pi-roam plugin check` | under a second |
+| static | `npm run check` | TypeScript, Biome lint and format check, `pi-roam plugin check` | under a second |
 | pure | `npm test` | `paste.ts`: which chips are pastes, where each sits | under a second |
 | page stand-ins | `npm run test:page` | the unfold on the real composer component, in jsdom | about 2 s |
 | browser | `npm run test:browser` | the real page in Chromium: real paste, press, keys, Send | about 2 min |
 
 `npm run verify` runs all four in order and stops at the first that fails. The first three are the gate every change passes; the browser tier proves behavior.
+
+`npm run fix` runs Biome's formatter, safe lint fixes and import sorting in one pass.
 
 ## Launch
 

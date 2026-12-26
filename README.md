@@ -48,9 +48,11 @@ Needs Node 26.15.1 or newer. The browser tier also needs Chromium and at least 2
 
 ```sh
 npm install --ignore-scripts
-npm run format
+npm run fix
 npm run verify
 ```
+
+`npm run fix` runs Biome's formatter, safe lint fixes and import sorting in one pass. `npm run check` verifies types, lint, formatting and the plugin manifest; `npm run verify` adds the tests.
 
 | Path | What it holds |
 | --- | --- |
@@ -69,7 +71,7 @@ npm run verify
 
 | Command | What it proves |
 | --- | --- |
-| `npm run check` | TypeScript, Biome, `pi-roam plugin check` |
+| `npm run check` | TypeScript, Biome lint and format check, `pi-roam plugin check` |
 | `npm test` | `paste.ts`: which chips are pastes, where each sits |
 | `npm run test:page` | The unfold on the real composer component, in jsdom |
 | `npm run test:browser` | The real page in headless Chromium: a real paste, a real press, keys, Send |
