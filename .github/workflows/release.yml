@@ -73,3 +73,28 @@ jobs:
             ```sh
             pi-roam plugin install git:github.com/${{ github.repository }}@${{ github.ref_name }} --yes
             ```
+
+  npm:
+    name: Publish to npm
+    needs: [verify, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download verified package
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.verify.outputs.package-artifact-id }}
+          path: dist
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Publish package
+        run: npm publish dist/*.tgz --access public --ignore-scripts
