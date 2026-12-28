@@ -63,6 +63,7 @@ jobs:
           immutableCreate: true
           artifactErrorsFailBuild: true
           allowUpdates: false
+          skipIfReleaseExists: true
           makeLatest: true
           artifacts: dist/*.tgz
           body: |
@@ -97,4 +98,4 @@ jobs:
           package-manager-cache: false
 
       - name: Publish package
-        run: npm publish dist/*.tgz --access public --ignore-scripts
+        run: npm publish ./dist/*.tgz --access public --ignore-scripts
