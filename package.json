@@ -1,6 +1,6 @@
 {
 	"name": "joshua-paste-editor",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "A press on a pasted block in the message field replaces the block with its text.",
 	"repository": {
 		"type": "git",
