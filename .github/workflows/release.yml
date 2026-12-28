@@ -24,31 +24,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check tag and manifests
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          node --input-type=module -e '
-          import { readFileSync } from "node:fs";
-          const tag = process.env.TAG;
-          const match = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(tag ?? "");
-          if (!match) throw new Error(`tag ${tag} is not vMAJOR.MINOR.PATCH`);
-          const version = match.slice(1).join(".");
-          const read = (path) => JSON.parse(readFileSync(path, "utf8"));
-          const pkg = read("package.json");
-          const plugin = read("plugin.json");
-          const lock = read("package-lock.json");
-          const versions = {
-            "package.json": pkg.version,
-            "plugin.json": plugin.version,
-            "package-lock.json": lock.version,
-            "package-lock.json root": lock.packages?.[""]?.version,
-          };
-          for (const [name, value] of Object.entries(versions)) {
-            if (value !== version) throw new Error(`${name} has version ${value}, expected ${version}`);
-          }
-          console.log(`tag ${tag} matches version ${version}`);
-          '
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26.15.1
+
+      - name: Check version match
+        uses: nick-y-ito/gha-npm-version-match@v1
 
   verify:
     name: Verify tagged revision
