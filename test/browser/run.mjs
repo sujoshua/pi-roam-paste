@@ -3,9 +3,8 @@
 //   npm run test:browser -- [--doctor | --clean | --list] [--case <id>]... [--look <look>] [--file <name>]...
 //                            [--run <id>] [--all]
 //
-// Each run packs the plugin once, extracts that archive into the run's temporary directory, and starts a Pi Roam server
-// and headless Chromium for each case through `node:test` (`test/browser/*.test.ts`). Every run gets its own evidence
-// and temporary directory; the runner cleans up the processes and temporary files it starts.
+// Each case starts its own Pi Roam server and headless Chromium through `node:test` (`test/browser/*.test.ts`).
+// The runner gives every run its own directory for evidence and temporary files, and cleans up everything it starts.
 //
 //   (default)   runs the selected cases and writes evidence under
 //               <tmpdir>/pi-roam-paste-evidence/verify/<run>/
@@ -47,16 +46,6 @@ const TMP_PREFIX = "pi-verify-";
 const TMP_ROOM = 107 - "pi-verify-XXXXXX/org.chromium.Chromium.XXXXXX/SingletonSocket".length;
 /** Environment variable carried by every process of a run, so leftover processes can be found again. */
 const MARK = "PI_ROAM_VERIFY_RUN";
-const EXPECTED_PACKAGE_FILES = [
-	"CHANGELOG.md",
-	"LICENSE",
-	"README.md",
-	"package.json",
-	"paste.ts",
-	"plugin.json",
-	"plugin.ts",
-	"web.tsx",
-];
 const CHROMIUM_PATHS = [
 	"/usr/bin/chromium",
 	"/usr/bin/chromium-browser",
@@ -117,49 +106,29 @@ async function verify() {
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, onSignal(signal));
 
 	const cases = [];
-	let errorMessage;
+	const stream = run({
+		files: selectedFiles(),
+		cwd: ROOT,
+		timeout: CASE_TIMEOUT_MS,
+		testNamePatterns: [pattern()],
+		execArgv: ["--disable-warning=ExperimentalWarning", "--import", "@earendil-works/pi-roam/v1/testing/register"],
+		env: {
+			...process.env,
+			PI_ROAM_BROWSER_TESTS: "1",
+			CHROMIUM_BIN: found?.path,
+			PI_ROAM_VERIFY_DIR: runDir,
+			PI_ROAM_SHOTS: join(runDir, "failures"),
+			TMPDIR: tmp,
+			[MARK]: runId,
+			NODE_OPTIONS: [process.env.NODE_OPTIONS, `--max-old-space-size=${HEAP_MB}`].filter(Boolean).join(" "),
+		},
+		signal: stopped.signal,
+	});
 	try {
-		const packed = packPlugin(runDir);
-		record.package = {
-			archive: packed.archive,
-			name: packed.name,
-			version: packed.version,
-			files: packed.files,
-			integrity: packed.integrity,
-		};
-		const pluginDir = extractPlugin(packed.archive, tmp);
-		writeFileSync(join(runDir, "run.json"), `${JSON.stringify(record, null, 2)}\n`);
-		say(`  package: ${packed.name}@${packed.version} (${packed.files.length} files)\n\n`);
-		const stream = run({
-			files: selectedFiles(),
-			cwd: ROOT,
-			timeout: CASE_TIMEOUT_MS,
-			testNamePatterns: [pattern()],
-			execArgv: ["--disable-warning=ExperimentalWarning", "--import", "@earendil-works/pi-roam/v1/testing/register"],
-			env: {
-				...process.env,
-				PI_ROAM_BROWSER_TESTS: "1",
-				CHROMIUM_BIN: found?.path,
-				PI_ROAM_VERIFY_DIR: runDir,
-				PI_ROAM_PLUGIN_PACKAGE: pluginDir,
-				PI_ROAM_SHOTS: join(runDir, "failures"),
-				TMPDIR: tmp,
-				[MARK]: runId,
-				NODE_OPTIONS: [process.env.NODE_OPTIONS, `--max-old-space-size=${HEAP_MB}`].filter(Boolean).join(" "),
-			},
-			signal: stopped.signal,
-		});
-		try {
-			for await (const line of report(stream, cases)) say(line);
-		} catch (error) {
-			if (!stopped.signal.aborted) throw error;
-			say(`\n${error.message}\n`);
-		}
+		for await (const line of report(stream, cases)) say(line);
 	} catch (error) {
-		if (!stopped.signal.aborted) {
-			errorMessage = error instanceof Error ? (error.stack ?? error.message) : String(error);
-			say(`\n${errorMessage}\n`);
-		}
+		if (!stopped.signal.aborted) throw error;
+		say(`\n${error.message}\n`);
 	} finally {
 		const left = await endRun(runId, tmp);
 		record.finishedAt = new Date().toISOString();
@@ -172,7 +141,6 @@ async function verify() {
 	say(`\n${cases.length} case(s): ${cases.length - failed.length} passed, ${failed.length} failed\n`);
 	say(`  evidence: ${runDir}\n`);
 	if (stopped.signal.aborted) return 130;
-	if (errorMessage !== undefined) return 1;
 	if (cases.length === 0) {
 		say("  no case ran: the selection matches none\n");
 		return 1;
@@ -222,64 +190,6 @@ function failure(error) {
 
 function base(path) {
 	return String(path).split("/").pop();
-}
-
-/** Builds and checks the plugin archive that this run's browser cases load. */
-function packPlugin(runDir) {
-	const dir = join(runDir, "package");
-	mkdirSync(dir, { recursive: true });
-	const result = spawnSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", dir], {
-		cwd: ROOT,
-		encoding: "utf8",
-	});
-	if (result.error !== undefined) throw result.error;
-	if (result.status !== 0) throw new Error(`npm pack failed: ${result.stderr.trim() || result.stdout.trim()}`);
-	let parsed;
-	try {
-		parsed = JSON.parse(result.stdout);
-	} catch {
-		throw new Error(`npm pack returned no JSON: ${result.stdout.trim()}`);
-	}
-	const entries = Array.isArray(parsed) ? parsed : Object.values(parsed);
-	if (entries.length !== 1) throw new Error(`npm pack produced ${entries.length} archives, expected one`);
-	const [packed] = entries;
-	if (typeof packed?.filename !== "string") throw new Error("npm pack produced no filename");
-	const files = packed.files.map((file) => file.path).sort();
-	if (JSON.stringify(files) !== JSON.stringify(EXPECTED_PACKAGE_FILES)) {
-		throw new Error(`the package holds ${files.join(", ")}; expected ${EXPECTED_PACKAGE_FILES.join(", ")}`);
-	}
-	const packageJson = readJson(join(ROOT, "package.json"));
-	const pluginJson = readJson(join(ROOT, "plugin.json"));
-	if (packageJson === undefined || pluginJson === undefined) {
-		throw new Error("package.json or plugin.json could not be read");
-	}
-	if (packageJson.version !== pluginJson.version || packed.version !== packageJson.version) {
-		throw new Error(
-			`versions differ: package.json ${packageJson.version}, plugin.json ${pluginJson.version}, archive ${packed.version}`,
-		);
-	}
-	if (packed.name !== packageJson.name) {
-		throw new Error(`the archive is ${packed.name}; package.json names ${packageJson.name}`);
-	}
-	return {
-		archive: join(dir, packed.filename),
-		name: packed.name,
-		version: packed.version,
-		files,
-		integrity: packed.integrity,
-	};
-}
-
-/** Extracts `archive` into `tmp` and returns the package folder the server loads. */
-function extractPlugin(archive, tmp) {
-	const dir = join(tmp, "extracted");
-	mkdirSync(dir, { recursive: true });
-	const result = spawnSync("tar", ["-xzf", archive, "-C", dir], { encoding: "utf8" });
-	if (result.error !== undefined) throw result.error;
-	if (result.status !== 0) throw new Error(`the archive could not be extracted: ${result.stderr.trim()}`);
-	const folder = join(dir, "package");
-	if (!existsSync(folder)) throw new Error(`the archive has no package folder: ${archive}`);
-	return folder;
 }
 
 /** Stops processes started by `runId`, removes its temporary directory, and returns the stopped pids. */
@@ -409,7 +319,6 @@ function check() {
 	const piRoam = piRoamVersion();
 	if (piRoam === undefined)
 		problems.push("node_modules/@earendil-works/pi-roam is missing: run `npm install --ignore-scripts`");
-	if (npmVersion() === undefined) problems.push("npm is missing: run the tier with Node.js 26.15.1 or newer");
 	const found = chromium();
 	if (found === undefined) problems.push(`no Chromium: set CHROMIUM_BIN, or put one at ${CHROMIUM_PATHS[0]}`);
 	const memory = availableMemoryMb();
@@ -435,7 +344,6 @@ function doctor() {
 	const memory = availableMemoryMb();
 	console.log(`node      ${process.version}`);
 	console.log(`pi-roam   ${piRoam ?? "missing"} (node_modules/@earendil-works/pi-roam)`);
-	console.log(`npm       ${npmVersion() ?? "missing"}`);
 	console.log(`chromium  ${found === undefined ? "missing" : `${found.version} (${found.path})`}`);
 	console.log(`memory    ${memory === undefined ? "unknown" : `${memory} MB available`}`);
 	console.log(`tmp       ${tmpdir()} (${tmpdir().length} of ${TMP_ROOM} characters)`);
@@ -493,12 +401,6 @@ function declaredCases() {
 
 function piRoamVersion() {
 	return readJson(join(ROOT, "node_modules", "@earendil-works", "pi-roam", "package.json"))?.version;
-}
-
-function npmVersion() {
-	const result = spawnSync("npm", ["--version"], { encoding: "utf8" });
-	const version = result.stdout?.trim();
-	return result.status === 0 && version !== "" ? version : undefined;
 }
 
 /** Returns the Chromium binary from `CHROMIUM_BIN` or the first usual location that exists. */

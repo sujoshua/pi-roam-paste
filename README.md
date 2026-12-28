@@ -1,6 +1,8 @@
 # Paste editor
 
-`joshua.paste-editor` is a Pi Roam page plugin that replaces a pasted block with editable text when you click it.
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+`joshua.paste-editor` is a very simple Pi Roam plugin — it unfolds a pasted block back into editable text when you click it.
 
 ![Clicking a pasted block unfolds its text](https://raw.githubusercontent.com/sujoshua/pi-roam-paste/main/docs/demo.gif)
 
@@ -15,16 +17,12 @@
 With Pi Roam 1.11.0 or newer running:
 
 ```sh
-pi-roam plugin install git:github.com/sujoshua/pi-roam-paste --yes
+pi-roam plugin install npm:joshua-paste-editor --yes
 ```
-
-From a checkout instead, run `pi-roam plugin install "$PWD" --yes` in the repository root.
-
-Use `pi-roam plugin off joshua.paste-editor` and `pi-roam plugin on joshua.paste-editor` to toggle it. Each [release](https://github.com/sujoshua/pi-roam-paste/releases) attaches the verified npm package archive.
 
 ## Development
 
-Requires Node.js 26.15.1 or newer and Chromium. Install dependencies with `npm ci --ignore-scripts`, then run `npm run verify`. See [`package.json`](https://github.com/sujoshua/pi-roam-paste/blob/main/package.json) and the [verification guide](https://github.com/sujoshua/pi-roam-paste/blob/main/docs/verification/README.md).
+Requires Node.js 26.15.1 or newer and Chromium. Install dependencies with `npm ci --ignore-scripts`, then run `npm run verify`. See [`package.json`](https://github.com/sujoshua/pi-roam-paste/blob/main/package.json) and the [test guide](https://github.com/sujoshua/pi-roam-paste/blob/main/test/README.md).
 
 ## License
 
