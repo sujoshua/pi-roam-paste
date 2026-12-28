@@ -2,9 +2,24 @@
 	"name": "joshua-paste-editor",
 	"version": "1.0.0",
 	"description": "A press on a pasted block in the message field replaces the block with its text.",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/sujoshua/pi-roam-paste.git"
+	},
+	"homepage": "https://github.com/sujoshua/pi-roam-paste#readme",
+	"bugs": {
+		"url": "https://github.com/sujoshua/pi-roam-paste/issues"
+	},
 	"license": "LicenseRef-MITNC-1.1",
 	"type": "module",
 	"exports": {},
+	"files": [
+		"plugin.json",
+		"plugin.ts",
+		"web.tsx",
+		"paste.ts",
+		"CHANGELOG.md"
+	],
 	"engines": {
 		"node": ">=26.15.1"
 	},

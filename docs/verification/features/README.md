@@ -7,7 +7,7 @@ The harness is the browser tier of this repository (`npm run test:browser`). Its
 ## Baseline preconditions
 
 - Every case starts from an empty session: a new Pi Roam server on a fresh data directory, a new session with an empty draft, a new browser context. Nothing carries from one case to the next.
-- The plugin is staged into the server and applied before the page opens. A comparison case runs the same steps once without the plugin and once with it.
+- Each run packs and extracts the plugin first. A case loads the extracted package into its fresh server; a comparison case runs the same steps once without the plugin and once with it.
 - The session's agent is the test model provider. It answers `ok`, or the lines a recipe says.
 - Two looks: desktop (1280x900, mouse) and phone (390x844, touch). A case runs in both unless its file says otherwise.
 - Run `npm run test:browser -- --doctor` and require `ready`.
@@ -39,7 +39,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Features
 
-- [Unfold a pasted block](./unfold.md) covers the press on a chip, in place, among other chips, after losing the focus, and its undo.
-- [Draft and sent message](./draft-and-send.md) covers what a reload restores and what Send commits.
+- [Unfold a pasted block](./unfold.md) covers the press on a chip, in place, among other chips, after losing the focus, at the ten-line boundary, and its undo.
+- [Draft and sent message](./draft-and-send.md) covers what a reload restores, what Send commits, and editing one of two folded blocks.
 - [The composer around a paste](./composer-unchanged.md) covers the built-in behaviors that must show the same with the plugin as without it.
 - [A large pasted block](./large-paste.md) covers a 4,000-line paste and the time each step takes.

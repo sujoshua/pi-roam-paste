@@ -1,0 +1,93 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Check release version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check tag and manifests
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node --input-type=module -e '
+          import { readFileSync } from "node:fs";
+          const tag = process.env.TAG;
+          const match = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(tag ?? "");
+          if (!match) throw new Error(`tag ${tag} is not vMAJOR.MINOR.PATCH`);
+          const version = match.slice(1).join(".");
+          const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+          const pkg = read("package.json");
+          const plugin = read("plugin.json");
+          const lock = read("package-lock.json");
+          const versions = {
+            "package.json": pkg.version,
+            "plugin.json": plugin.version,
+            "package-lock.json": lock.version,
+            "package-lock.json root": lock.packages?.[""]?.version,
+          };
+          for (const [name, value] of Object.entries(versions)) {
+            if (value !== version) throw new Error(`${name} has version ${value}, expected ${version}`);
+          }
+          console.log(`tag ${tag} matches version ${version}`);
+          '
+
+  verify:
+    name: Verify tagged revision
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+
+  release:
+    name: Publish GitHub Release
+    needs: [version, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.package-artifact-id }}
+          path: dist
+
+      - name: Create GitHub Release
+        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
+        with:
+          tag: ${{ github.ref_name }}
+          generateReleaseNotes: true
+          immutableCreate: true
+          artifactErrorsFailBuild: true
+          allowUpdates: false
+          makeLatest: true
+          artifacts: dist/*.tgz
+          body: |
+            ## Install
+
+            Requires Pi Roam 1.11.0 or newer.
+
+            ```sh
+            pi-roam plugin install git:github.com/${{ github.repository }}@${{ github.ref_name }} --yes
+            ```

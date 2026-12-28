@@ -110,6 +110,40 @@ journey("unfold-stays", async (s) => {
 	assert.equal((await s.chips()).length, 0, "nothing folded back");
 });
 
+journey("unfold-boundary", async (s) => {
+	const prefix = lines(10, "中😀e\u0301");
+	assert.equal(await s.paste(prefix), null, "ten lines stay plain words");
+	assert.deepEqual(await s.draft(), [prefix], "the field holds the ten lines");
+
+	const raw = `${lines(10, "  原文\t")}\n`;
+	const id = await s.paste(raw);
+	assert.ok(id !== null, "a final newline makes the next paste an eleven-line chip");
+	const before = await s.draft();
+	await s.note("pasted", { raw, draft: shape(before) }, "chip");
+	assert.equal(chipAt(before, 1).id, id);
+	assert.equal(chipAt(before, 1).text, raw, "the chip keeps the spaces, tab and final newline");
+
+	await s.caretToEnd();
+	await s.type(" tail");
+	await s.waitFor(
+		"the suffix to reach the draft",
+		() => s.draft(),
+		(draft) => draft.includes(" tail"),
+	);
+	await s.blur();
+	assert.equal(await s.focused(), false, "the field starts the press without focus");
+	await s.press(id);
+	const unfolded = await s.waitFor("the chip to unfold after blur", () => s.draft(), words(1));
+	await s.note("unfolded", { draft: shape(unfolded), focused: await s.focused() }, "unfolded");
+	assert.deepEqual(unfolded, [`${prefix}${raw} tail`], "the words keep their exact contents in place");
+	assert.equal(await s.focused(), true, "the press puts focus back in the field");
+
+	await s.type("x");
+	const edited = await s.waitFor("x to land before the suffix", () => s.draft(), words(1));
+	await s.note("typed", { draft: shape(edited) });
+	assert.deepEqual(edited, [`${prefix}${raw}x tail`], "x lands at the end of the unfolded text, before the suffix");
+});
+
 journey("unfold-undo", async (s) => {
 	const original = lines(12, "undo");
 	const id = await s.paste(original);

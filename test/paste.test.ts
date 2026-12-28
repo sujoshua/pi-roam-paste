@@ -28,3 +28,13 @@ it("finds the paste chips of a value in order, each with the offset it sits at",
 	assert.deepEqual(pastesOf([]), []);
 	assert.deepEqual(pastesOf(["only words", mention]), []);
 });
+
+it("counts a string by its UTF-16 length and each chip as one offset", () => {
+	const p1 = paste("p1");
+	const p2 = paste("p2");
+	const value: Value = ["😀", quote, p1, "e\u0301", p2];
+	assert.deepEqual(pastesOf(value), [
+		{ chip: p1, at: 3 },
+		{ chip: p2, at: 6 },
+	]);
+});

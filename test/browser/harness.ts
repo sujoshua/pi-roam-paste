@@ -1,20 +1,19 @@
-// Browser test harness for `npm run test:browser`. It starts Pi Roam's real server with this plugin staged in,
+// Browser test harness for `npm run test:browser`. It starts Pi Roam's real server with the packed plugin loaded,
 // opens a session page signed in as the owner, and performs composer actions as a person would, including
 // clipboard paste, mouse clicks or finger presses, and key presses. Every observation is a plain value from the
 // page or the server, never a DOM element. Steps wait for their result instead of sleeping, with the case timeout
 // as the only deadline. Finger presses rest on a chip for `FINGER_MS`, and mouse drags move in steps.
 //
-// The repository cannot be the server's tested root because it contains
-// `node_modules/@earendil-works/pi-roam/plugins`, which runs built-in plugins, and plugins cannot nest.
-// The harness copies the plugin's sources into the server's user root and applies them there instead.
+// The runner packs the plugin and extracts it under the run's temporary directory. Passing that folder to the server
+// tests the files a user installs, including the package allowlist.
 // Evidence goes under the system temporary directory because a Pi watching the plugin folder marks it changed on writes.
 
 import assert from "node:assert/strict";
-import { cp, mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { join } from "node:path";
 import { it } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
 	BACKGROUND_CONTEXT as context,
 	idOf,
@@ -36,7 +35,6 @@ import {
 	openPage,
 	PHONE,
 	TEST_MODEL_PROVIDER,
-	type TestServer,
 	targetPath,
 	testModelProvider,
 	within,
@@ -71,16 +69,12 @@ type Step = { readonly step: string; readonly observed?: Record<string, unknown>
 export type JourneyOptions = {
 	readonly id: string;
 	readonly look: Look;
-	/** Whether the plugin is staged in. Defaults to true; comparison cases turn it off. */
+	/** Whether the packed plugin is loaded. Defaults to true; comparison cases turn it off. */
 	readonly plugin?: boolean;
 	/** The agent's answers in turn. The last answer repeats, and the default is one short sentence. */
 	readonly answers?: readonly string[];
 };
 
-const PLUGIN_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const PLUGIN_NAME = "joshua.paste-editor";
-/** Top-level folders to skip when staging the plugin, namely dependencies and tests. */
-const NOT_SOURCES = new Set(["node_modules", "test"]);
 /** Where this run's evidence goes, either the runner's directory or one this process creates. */
 const VERIFY_DIR =
 	process.env.PI_ROAM_VERIFY_DIR ??
@@ -191,7 +185,7 @@ function caseOf(name: string, body: (signal: AbortSignal) => Promise<void>): voi
 export class Session {
 	readonly id: string;
 	readonly look: Look;
-	/** Whether the plugin is staged in. */
+	/** Whether the packed plugin is loaded. */
 	readonly plugin: boolean;
 	readonly page: OpenedPage;
 	readonly browser: Browser;
@@ -215,21 +209,21 @@ export class Session {
 	}
 
 	/**
-	 * Opens a session page with its own Pi Roam server and data directory. Unless `plugin` is false, the plugin is
-	 * staged and applied. The session's agent answers with `answers`, and the page is signed in as the machine's owner.
+	 * Opens a session page with its own Pi Roam server and data directory. Unless `plugin` is false, the packed plugin
+	 * is loaded. The session's agent answers with `answers`, and the page is signed in as the machine's owner.
 	 */
 	static async open(options: JourneyOptions & { readonly signal?: AbortSignal }): Promise<Session> {
 		const { id, look, plugin = true, answers = ["ok"] } = options;
+		const plugins = plugin ? [TEST_MODEL_PROVIDER, pluginPackage()] : [TEST_MODEL_PROVIDER];
 		const page = await openPage(
 			{
-				plugins: [TEST_MODEL_PROVIDER],
+				plugins,
 				as: (server, ctx) => machineOwner(server, ctx),
 				viewport: look === "phone" ? PHONE : DESKTOP,
 			},
 			context,
 		);
 		try {
-			if (plugin) await stagePlugin(page.server);
 			const pi = await page.server.host.root(async (ctx) => (await ctx.get(Things, {})).pi({}, ctx), context);
 			const provider = await testModelProvider(
 				page.server,
@@ -262,10 +256,10 @@ export class Session {
 			const session = new Session(options, page, made.session, options.signal);
 			await session.#watchAnnouncements();
 			await session.#watchSelectionStarts();
-			const staged = await session.pluginInPage();
-			if (staged !== session.plugin)
-				throw new Error(`the plugin is ${staged ? "in" : "not in"} the page, against the journey's setting`);
-			await session.note("open", { pluginInPage: staged });
+			const loaded = await session.pluginInPage();
+			if (loaded !== session.plugin)
+				throw new Error(`the plugin is ${loaded ? "in" : "not in"} the page, against the journey's setting`);
+			await session.note("open", { pluginInPage: loaded });
 			return session;
 		} catch (error) {
 			await page.close(context).catch(() => {});
@@ -670,28 +664,11 @@ function saidOf(entry: EntryRecord): string {
 	return parts.flatMap((part) => (part.type === "text" ? [part.text ?? ""] : [])).join("\n\n");
 }
 
-/**
- * Copies the plugin's sources into the server's user root and applies them. `node_modules` is skipped so the server
- * resolves React, Elanor and Pi Roam's API from its own copy, as it does for an installed plugin.
- */
-async function stagePlugin(server: TestServer): Promise<void> {
-	const staged = join(server.userRoot, PLUGIN_NAME);
-	await cp(PLUGIN_ROOT, staged, {
-		recursive: true,
-		filter: (from) => {
-			const top = relative(PLUGIN_ROOT, from).split(sep)[0] ?? "";
-			return top === "" || (!NOT_SOURCES.has(top) && !top.startsWith("."));
-		},
-	});
-	const applied = await server.apply(context);
-	const failed = applied.steps.flatMap((step) =>
-		step.hosts
-			.filter((host) => host.kind !== "reloaded" || host.report.failed.length > 0)
-			.map((host) => `${step.name}/${host.host}`),
-	);
-	if (failed.length > 0 || applied.stopped !== undefined) {
-		throw new Error(
-			`the plugin did not roll out to ${failed.join(", ") || applied.stopped?.step}: ${JSON.stringify(applied)}`,
-		);
+/** Returns the extracted package folder this run tests. */
+function pluginPackage(): string {
+	const folder = process.env.PI_ROAM_PLUGIN_PACKAGE;
+	if (folder === undefined || folder === "" || !existsSync(folder)) {
+		throw new Error("the packed plugin folder is missing: run `npm run test:browser`");
 	}
+	return folder;
 }

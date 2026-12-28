@@ -7,6 +7,7 @@ A press on a long pasted block in the session's message field replaces the block
 - `unfold-press` a mouse press (desktop) or a finger press (phone) unfolds the block: the chip is gone, the draft holds the words, the field has the focus with the caret at the end, nothing is selected, and the field says `Removed 300 lines`, which is what the composer says whenever a block leaves the field.
 - `unfold-in-place` the words typed around the block stay around the unfolded text.
 - `unfold-one-of-two` of two blocks, only the pressed one unfolds; the other keeps its id.
+- `unfold-boundary` ten lines with CJK text, emoji and a combining mark stay words; ten lines with a tab, leading spaces and a final newline become an eleven-line chip whose exact text unfolds after the field loses focus.
 - `unfold-stays` the text stays words after the field loses the focus.
 - `unfold-undo` one Ctrl+Z takes the unfold back to the same chip, in both looks.
 
@@ -28,13 +29,14 @@ Preconditions:
 - **Type after it.** The same case types `x`. Observed: the draft is `[<the text>x]`, so the caret was where the text ends.
 - **Around the block.** Run `npm run test:browser -- --case unfold-in-place`. The case types `before `, pastes 12 lines, types ` after`, then presses. Observed: the draft is one segment, `before <the text> after`.
 - **One of two.** Run `npm run test:browser -- --case unfold-one-of-two`. The case pastes two blocks and presses the second. Observed: the draft is `[<first chip, same id>, <second text>]`.
+- **Boundary text.** Run `npm run test:browser -- --case unfold-boundary`. The case pastes ten lines containing `中😀é`. Observed: no chip and the draft is the plain text. It then pastes ten more lines with leading spaces, a tab and a final newline. Observed: an `11 lines` chip whose stored text keeps every whitespace character and the final newline. The case types ` tail`, clicks or taps away so the field loses focus, presses the chip and types `x`. Observed: the field regains focus and the draft is `<the first text><the exact second text>x tail`; screenshots `1-chip.png`, `2-unfolded.png`.
 - **Stays unfolded.** Run `npm run test:browser -- --case unfold-stays`. The case presses, then clicks or taps the transcript so the field loses the focus. Observed: the draft is still `[<the text>]`, no chip; screenshot `1-blurred.png`.
 - **Undo.** Run `npm run test:browser -- --case unfold-undo`. The case presses, then presses Ctrl+Z once, in each look. Observed: the chip is back, with the same id and text; screenshot `1-chip-again.png`.
 - **Proof.** Each case writes `$PI_ROAM_VERIFY_DIR/cases/unfold-*.json` and its screenshots. What the composer does around a paste without the plugin is in [The composer around a paste](./composer-unchanged.md).
 
 ## Gotchas
 
-- A paste of 10 lines or fewer stays words. There is no chip to press.
+- A paste of 10 lines or fewer stays words. There is no chip to press. A final newline adds a line, so ten lines with a final newline become an eleven-line chip.
 - A press on the chip is not a select. The plugin keeps the press from the composer, so a chip press never arms the chip, and a Backspace after the unfold deletes a character.
 - The field's `Removed N lines` comes about 200 ms after the chip goes. A case that reads the live region at once sees nothing.
 - On a phone the press is held for 300 ms on purpose. The composer's own selection of a pressed chip shows and is announced within that time, so a leak is caught.

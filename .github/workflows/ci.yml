@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      release:
+        description: Upload the verified package for the release job
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      package-artifact-id:
+        description: Artifact ID of the verified npm package
+        value: ${{ jobs.verify.outputs.package-artifact-id }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Verify plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      package-artifact-id: ${{ steps.package.outputs.artifact-id }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          cache: ${{ inputs.release != true && 'npm' || '' }}
+          cache-dependency-path: package-lock.json
+
+      - name: Set up Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        with:
+          chrome-version: 159.0.8154.112
+          install-dependencies: true
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Check browser environment
+        env:
+          CHROMIUM_BIN: ${{ steps.chrome.outputs.chrome-path }}
+          TMPDIR: /tmp
+        run: |
+          node --version
+          npm --version
+          "$CHROMIUM_BIN" --version
+          npm run test:browser -- --doctor
+
+      - name: Verify
+        env:
+          CHROMIUM_BIN: ${{ steps.chrome.outputs.chrome-path }}
+          TMPDIR: /tmp
+        run: npm run verify
+
+      - name: Check browser report
+        run: |
+          node --input-type=module -e '
+          import assert from "node:assert/strict";
+          import { readdirSync, readFileSync } from "node:fs";
+          const base = "/tmp/pi-roam-paste-evidence/verify";
+          const runs = readdirSync(base).sort();
+          assert.ok(runs.length > 0, "a browser run was recorded");
+          const report = JSON.parse(readFileSync(`${base}/${runs.at(-1)}/run.json`, "utf8"));
+          assert.equal(typeof report.finishedAt, "string", "the browser run finished");
+          const names = report.cases.map((each) => each.case);
+          assert.equal(names.length, 34, `expected 34 browser results, got ${names.length}`);
+          assert.equal(new Set(names).size, names.length, "every browser case appears once");
+          assert.ok(report.cases.every((each) => each.ok === true), "every browser case passed");
+          for (const required of [
+            "unfold-press [desktop]",
+            "unfold-press [phone]",
+            "unfold-boundary [desktop]",
+            "unfold-boundary [phone]",
+            "send-mixed [desktop]",
+            "send-mixed [phone]",
+            "large-unfold [desktop]",
+            "large-unfold [phone]",
+          ]) {
+            assert.ok(names.includes(required), `missing ${required}`);
+          }
+          console.log(`browser report: ${names.length} named cases, all passed`);
+          '
+
+      - name: Upload browser evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/pi-roam-paste-evidence/verify/
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Upload verified package
+        id: package
+        if: ${{ inputs.release }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: joshua-paste-editor-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/pi-roam-paste-evidence/verify/*/package/*.tgz
+          if-no-files-found: error
+          retention-days: 3
