@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "joshua.paste-editor",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"title": "Paste editor",
 	"description": "A press on a pasted block in the message field replaces the block with its text."
 }
