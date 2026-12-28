@@ -82,7 +82,7 @@ jobs:
           artifactErrorsFailBuild: true
           allowUpdates: false
           makeLatest: true
-          artifacts: dist/*.tgz
+          artifacts: dist/**/joshua-paste-editor-*.tgz
           body: |
             ## Install
 
